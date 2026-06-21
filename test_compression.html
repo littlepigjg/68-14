@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>压缩功能测试</title>
+    <style>
+        body { font-family: Arial, sans-serif; padding: 20px; max-width: 1200px; margin: 0 auto; }
+        .container { display: flex; gap: 20px; margin: 20px 0; }
+        .panel { flex: 1; }
+        canvas { max-width: 100%; border: 1px solid #ccc; }
+        .stats { background: #f5f5f5; padding: 15px; border-radius: 8px; margin: 10px 0; }
+        .stat { margin: 5px 0; }
+        .good { color: green; }
+        .bad { color: red; }
+        button { padding: 10px 20px; font-size: 16px; cursor: pointer; }
+    </style>
+</head>
+<body>
+    <h1>PNG智能压缩功能测试</h1>
+    
+    <button onclick="runTest()">运行压缩测试</button>
+    
+    <div class="container">
+        <div class="panel">
+            <h3>原图</h3>
+            <canvas id="originalCanvas"></canvas>
+            <div class="stats" id="originalStats"></div>
+        </div>
+        <div class="panel">
+            <h3>压缩后</h3>
+            <canvas id="compressedCanvas"></canvas>
+            <div class="stats" id="compressedStats"></div>
+        </div>
+    </div>
+    
+    <div class="stats" id="results"></div>
+
+    <script src="js/pngCompressor.js"></script>
+    <script>
+        function generateTestImage(canvas) {
+            canvas.width = 800;
+            canvas.height = 600;
+            const ctx = canvas.getContext('2d');
+            
+            ctx.fillStyle = '#faf8f0';
+            ctx.fillRect(0, 0, 800, 600);
+            
+            ctx.fillStyle = '#2c2c2c';
+            ctx.font = '32px KaiTi, serif';
+            
+            const text = `人生若只如初见，何事秋风悲画扇。
+等闲变却故人心，却道故人心易变。
+骊山语罢清宵半，泪雨霖铃终不怨。
+何如薄幸锦衣郎，比翼连枝当日愿。`;
+            
+            const lines = text.split('\n');
+            lines.forEach((line, i) => {
+                ctx.fillText(line, 60, 80 + i * 50);
+            });
+            
+            for (let i = 0; i < 50; i++) {
+                ctx.fillStyle = `rgba(44, 44, 44, ${Math.random() * 0.1})`;
+                ctx.beginPath();
+                ctx.arc(Math.random() * 800, Math.random() * 600, Math.random() * 3, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        function dataURLtoSize(dataUrl) {
+            const base64 = dataUrl.split(',')[1];
+            const padded = base64.replace(/=/g, '');
+            return Math.floor(padded.length * 0.75);
+        }
+
+        function formatSize(bytes) {
+            if (bytes < 1024) return bytes + ' B';
+            if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+            return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+        }
+
+        async function runTest() {
+            const compressor = new PNGCompressor();
+            
+            const originalCanvas = document.getElementById('originalCanvas');
+            generateTestImage(originalCanvas);
+            
+            const originalDataUrl = originalCanvas.toDataURL('image/png');
+            const originalSize = dataURLtoSize(originalDataUrl);
+            
+            document.getElementById('originalStats').innerHTML = `
+                <div class="stat">大小: ${formatSize(originalSize)}</div>
+            `;
+            
+            console.log('开始压缩测试...');
+            const result = await compressor.compress(originalCanvas, { autoCompress: true });
+            
+            console.log('压缩结果:', result);
+            
+            const compressedCanvas = document.getElementById('compressedCanvas');
+            const ctx = compressedCanvas.getContext('2d');
+            compressedCanvas.width = originalCanvas.width;
+            compressedCanvas.height = originalCanvas.height;
+            
+            const img = new Image();
+            img.onload = () => {
+                ctx.drawImage(img, 0, 0);
+            };
+            img.src = result.compressedDataUrl;
+            
+            const compressedSize = dataURLtoSize(result.compressedDataUrl);
+            const ratio = ((originalSize - compressedSize) / originalSize * 100).toFixed(1);
+            
+            document.getElementById('compressedStats').innerHTML = `
+                <div class="stat">大小: ${formatSize(compressedSize)}</div>
+                <div class="stat">压缩级别: ${result.compressionLevel}</div>
+                <div class="stat">自动评估: ${result.autoReason}</div>
+            `;
+            
+            const ratioClass = ratio >= 60 ? 'good' : (ratio >= 40 ? '' : 'bad');
+            
+            document.getElementById('results').innerHTML = `
+                <h3>压缩结果</h3>
+                <div class="stat ${ratioClass}">体积减少: ${ratio}% (目标: 60%以上)</div>
+                <div class="stat">复杂度评分: ${(result.complexity.score * 100).toFixed(1)}%</div>
+                <div class="stat">颜色数量: ${result.complexity.colorCount}</div>
+                <div class="stat">边缘密度: ${result.complexity.edgeDensity.toFixed(4)}</div>
+                <hr>
+                <h4>质量评估</h4>
+                <div class="stat">PSNR: ${result.qualityMetrics.psnr} dB (越高越好)</div>
+                <div class="stat">SSIM: ${result.qualityMetrics.ssim} (越接近1越好)</div>
+                <div class="stat">MSE: ${result.qualityMetrics.mse} (越低越好)</div>
+                <div class="stat">质量评分: ${result.qualityMetrics.qualityScore}/100</div>
+                <div class="stat">质量等级: ${compressor.getQualityLevelText(result.qualityMetrics.qualityLevel)}</div>
+                <div class="stat">差异像素占比: ${result.qualityMetrics.diffPercentage}%</div>
+                <hr>
+                <h4>结论</h4>
+                <div class="stat ${ratioClass}">
+                    ${ratio >= 60 ? '✓ 压缩效果优秀，达到目标要求！' : 
+                      ratio >= 40 ? '△ 压缩效果一般，建议调整压缩级别' : 
+                      '✗ 压缩效果较差，需要更强的压缩设置'}
+                </div>
+            `;
+        }
+        
+        window.onload = runTest;
+    </script>
+</body>
+</html>

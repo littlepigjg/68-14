@@ -153,6 +153,46 @@
                 </div>
 
                 <div class="control-section">
+                    <h3>🗜️ 智能压缩</h3>
+                    <div class="compression-options">
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="enableCompression" checked>
+                            <span class="slider"></span>
+                            <span class="toggle-label">启用智能压缩</span>
+                        </label>
+                        
+                        <div class="compression-mode" id="compressionModeContainer">
+                            <label class="radio-option">
+                                <input type="radio" name="compressionMode" value="auto" checked>
+                                <span>自动选择（推荐）</span>
+                            </label>
+                            <label class="radio-option">
+                                <input type="radio" name="compressionMode" value="manual">
+                                <span>手动调节</span>
+                            </label>
+                        </div>
+                        
+                        <div class="manual-compression" id="manualCompressionContainer" style="display:none">
+                            <div class="param-group">
+                                <label>
+                                    <span>压缩级别</span>
+                                    <span class="value" id="compressionLevelValue">中等</span>
+                                </label>
+                                <select id="compressionLevel" class="select-input">
+                                    <option value="lossless">无损（质量最高）</option>
+                                    <option value="high">高质量</option>
+                                    <option value="medium" selected>中等（推荐）</option>
+                                    <option value="low">低质量</option>
+                                    <option value="aggressive">强力压缩</option>
+                                </select>
+                            </div>
+                        </div>
+                        
+                        <button id="previewCompressionBtn" class="btn-small" style="width:100%;margin-top:10px">🔍 预览压缩效果</button>
+                    </div>
+                </div>
+
+                <div class="control-section">
                     <button id="generateBtn" class="btn-primary">🎯 生成预览</button>
                     <button id="exportBtn" class="btn-secondary">💾 导出当前页</button>
                     <button id="exportAllBtn" class="btn-secondary">📚 导出分页PNG</button>
@@ -182,7 +222,106 @@
         </div>
     </div>
 
+    <div class="compression-modal" id="compressionModal" style="display:none">
+        <div class="compression-modal-content">
+            <div class="compression-modal-header">
+                <h2>🔍 压缩效果预览</h2>
+                <button class="close-btn" id="closeCompressionModal">&times;</button>
+            </div>
+            
+            <div class="compression-info">
+                <div class="info-card">
+                    <span class="info-label">自动评估</span>
+                    <span class="info-value" id="autoCompressionReason">-</span>
+                </div>
+                <div class="info-card">
+                    <span class="info-label">压缩级别</span>
+                    <span class="info-value" id="compressionLevelDisplay">-</span>
+                </div>
+                <div class="info-card">
+                    <span class="info-label">复杂度评分</span>
+                    <span class="info-value" id="complexityScore">-</span>
+                </div>
+            </div>
+
+            <div class="comparison-container">
+                <div class="comparison-panel">
+                    <div class="panel-header">
+                        <span class="panel-title">原图</span>
+                        <span class="panel-size" id="originalSize">-</span>
+                    </div>
+                    <div class="image-container">
+                        <img id="originalPreview" alt="原图">
+                    </div>
+                </div>
+                
+                <div class="comparison-divider">
+                    <div class="divider-line"></div>
+                    <div class="divider-icon">VS</div>
+                    <div class="divider-line"></div>
+                </div>
+                
+                <div class="comparison-panel">
+                    <div class="panel-header">
+                        <span class="panel-title">压缩后</span>
+                        <span class="panel-size" id="compressedSize">-</span>
+                    </div>
+                    <div class="image-container">
+                        <img id="compressedPreview" alt="压缩后">
+                    </div>
+                </div>
+            </div>
+
+            <div class="compression-stats">
+                <div class="stat-card stat-primary">
+                    <div class="stat-value" id="compressionRatio">-</div>
+                    <div class="stat-label">体积减少</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value" id="psnrValue">-</div>
+                    <div class="stat-label">PSNR (dB)</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value" id="ssimValue">-</div>
+                    <div class="stat-label">SSIM</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value" id="qualityScore">-</div>
+                    <div class="stat-label">质量评分</div>
+                </div>
+            </div>
+
+            <div class="quality-details">
+                <h4>质量评估详情</h4>
+                <div class="detail-grid">
+                    <div class="detail-item">
+                        <span class="detail-label">质量等级</span>
+                        <span class="detail-value" id="qualityLevel">-</span>
+                    </div>
+                    <div class="detail-item">
+                        <span class="detail-label">均方误差 (MSE)</span>
+                        <span class="detail-value" id="mseValue">-</span>
+                    </div>
+                    <div class="detail-item">
+                        <span class="detail-label">最大像素差</span>
+                        <span class="detail-value" id="maxDiffValue">-</span>
+                    </div>
+                    <div class="detail-item">
+                        <span class="detail-label">差异像素占比</span>
+                        <span class="detail-value" id="diffPercentValue">-</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="compression-modal-actions">
+                <button class="btn-secondary" id="downloadOriginalBtn">📥 下载原图</button>
+                <button class="btn-primary" id="downloadCompressedBtn">📥 下载压缩图</button>
+            </div>
+        </div>
+    </div>
+
     <script src="js/fontLoader.js"></script>
+    <script src="js/pngCompressor.js"></script>
     <script src="js/styles.js"></script>
     <script src="js/paperEffects.js"></script>
     <script src="js/textEffects.js"></script>

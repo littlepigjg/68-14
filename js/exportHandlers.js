@@ -60,10 +60,17 @@ class ExportHandlers {
                 }
             );
 
+            const isJpeg = result.compressionInfo && result.compressionInfo.isJpeg;
             this.app.exportManager.downloadImage(
                 result.imageData,
-                `handwriting_page_${result.pageIndex + 1}.png`
+                `handwriting_page_${result.pageIndex + 1}.png`,
+                isJpeg
             );
+
+            if (result.compressionInfo) {
+                const ratio = result.compressionInfo.compressionRatio.toFixed(1);
+                console.log(`导出完成 - 压缩率: ${ratio}%, 质量: ${result.compressionInfo.qualityMetrics.qualityScore}/100`);
+            }
 
         } catch (error) {
             if (error.message !== '用户取消') {
@@ -98,9 +105,11 @@ class ExportHandlers {
 
             result.pages.forEach((page, index) => {
                 setTimeout(() => {
+                    const isJpeg = page.compressionInfo && page.compressionInfo.isJpeg;
                     this.app.exportManager.downloadImage(
                         page.imageData,
-                        `handwriting_page_${index + 1}.png`
+                        `handwriting_page_${index + 1}.png`,
+                        isJpeg
                     );
                 }, index * 300);
             });
@@ -135,10 +144,17 @@ class ExportHandlers {
                 }
             );
 
+            const isJpeg = result.compressionInfo && result.compressionInfo.isJpeg;
             this.app.exportManager.downloadImage(
                 result.imageData,
-                `handwriting_long_${result.pageCount}页.png`
+                `handwriting_long_${result.pageCount}页.png`,
+                isJpeg
             );
+
+            if (result.compressionInfo) {
+                const ratio = result.compressionInfo.compressionRatio.toFixed(1);
+                console.log(`长图导出完成 - 压缩率: ${ratio}%, 质量: ${result.compressionInfo.qualityMetrics.qualityScore}/100`);
+            }
 
         } catch (error) {
             if (error.message !== '用户取消') {

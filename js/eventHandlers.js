@@ -208,6 +208,207 @@ class EventHandlers {
         });
     }
 
+    bindCompressionControls() {
+        const enableCompression = document.getElementById('enableCompression');
+        const compressionModeRadios = document.querySelectorAll('input[name="compressionMode"]');
+        const compressionLevel = document.getElementById('compressionLevel');
+        const compressionLevelValue = document.getElementById('compressionLevelValue');
+        const manualCompressionContainer = document.getElementById('manualCompressionContainer');
+        const previewCompressionBtn = document.getElementById('previewCompressionBtn');
+        const closeCompressionModal = document.getElementById('closeCompressionModal');
+        const downloadOriginalBtn = document.getElementById('downloadOriginalBtn');
+        const downloadCompressedBtn = document.getElementById('downloadCompressedBtn');
+
+        if (enableCompression) {
+            enableCompression.addEventListener('change', (e) => {
+                const enabled = e.target.checked;
+                this.app.exportManager.setCompressionOptions({ enableCompression: enabled });
+                
+                const modeContainer = document.getElementById('compressionModeContainer');
+                const previewBtn = document.getElementById('previewCompressionBtn');
+                if (modeContainer) {
+                    modeContainer.style.opacity = enabled ? '1' : '0.5';
+                    modeContainer.style.pointerEvents = enabled ? 'auto' : 'none';
+                }
+                if (manualCompressionContainer) {
+                    manualCompressionContainer.style.opacity = enabled ? '1' : '0.5';
+                    manualCompressionContainer.style.pointerEvents = enabled ? 'auto' : 'none';
+                }
+                if (previewBtn) {
+                    previewBtn.disabled = !enabled;
+                }
+            });
+        }
+
+        compressionModeRadios.forEach(radio => {
+            radio.addEventListener('change', (e) => {
+                const mode = e.target.value;
+                this.app.exportManager.setCompressionOptions({ compressionMode: mode });
+                
+                if (manualCompressionContainer) {
+                    manualCompressionContainer.style.display = mode === 'manual' ? 'block' : 'none';
+                }
+            });
+        });
+
+        if (compressionLevel && compressionLevelValue) {
+            const levelTexts = {
+                lossless: '无损',
+                high: '高质量',
+                medium: '中等',
+                low: '低质量',
+                aggressive: '强力'
+            };
+            
+            compressionLevel.addEventListener('change', (e) => {
+                const level = e.target.value;
+                this.app.exportManager.setCompressionOptions({ compressionLevel: level });
+                compressionLevelValue.textContent = levelTexts[level] || level;
+            });
+        }
+
+        if (previewCompressionBtn) {
+            previewCompressionBtn.addEventListener('click', () => {
+                this.previewCompression();
+            });
+        }
+
+        if (closeCompressionModal) {
+            closeCompressionModal.addEventListener('click', () => {
+                this.closeCompressionModal();
+            });
+        }
+
+        const modal = document.getElementById('compressionModal');
+        if (modal) {
+            modal.addEventListener('click', (e) => {
+                if (e.target === modal) {
+                    this.closeCompressionModal();
+                }
+            });
+        }
+
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                const modal = document.getElementById('compressionModal');
+                if (modal && modal.style.display !== 'none') {
+                    this.closeCompressionModal();
+                }
+            }
+        });
+
+        if (downloadOriginalBtn) {
+            downloadOriginalBtn.addEventListener('click', () => {
+                if (this.app.exportManager.lastCompressionResult) {
+                    this.app.exportManager.downloadImage(
+                        this.app.exportManager.lastCompressionResult.originalDataUrl,
+                        'handwriting_original.png'
+                    );
+                }
+            });
+        }
+
+        if (downloadCompressedBtn) {
+            downloadCompressedBtn.addEventListener('click', () => {
+                if (this.app.exportManager.lastCompressionResult) {
+                    const isJpeg = this.app.exportManager.lastCompressionResult.isJpeg;
+                    this.app.exportManager.downloadImage(
+                        this.app.exportManager.lastCompressionResult.compressedDataUrl,
+                        'handwriting_compressed.png',
+                        isJpeg
+                    );
+                }
+            });
+        }
+    }
+
+    async previewCompression() {
+        const previewCanvas = document.getElementById('previewCanvas');
+        if (!previewCanvas || previewCanvas.width === 0) {
+            alert('请先生成预览图片');
+            return;
+        }
+
+        const modal = document.getElementById('compressionModal');
+        if (modal) {
+            modal.style.display = 'flex';
+            document.body.style.overflow = 'hidden';
+        }
+
+        try {
+            this.app.exportManager.showProgressModal('正在分析并压缩图片...');
+            
+            const tempCanvas = document.createElement('canvas');
+            tempCanvas.width = previewCanvas.width;
+            tempCanvas.height = previewCanvas.height;
+            const tempCtx = tempCanvas.getContext('2d');
+            tempCtx.drawImage(previewCanvas, 0, 0);
+
+            const result = await this.app.exportManager.compressCanvas(tempCanvas, (progress, message) => {
+                this.app.exportManager.updateProgressModal(progress, message);
+            });
+
+            this.app.exportManager.lastCompressionResult = result;
+            this.updateCompressionModal(result);
+            
+        } catch (error) {
+            console.error('压缩预览失败:', error);
+            alert('压缩预览失败: ' + error.message);
+        } finally {
+            this.app.exportManager.hideProgressModal();
+        }
+    }
+
+    updateCompressionModal(result) {
+        const compressor = this.app.exportManager.compressor;
+
+        document.getElementById('autoCompressionReason').textContent = result.autoReason || '-';
+        document.getElementById('compressionLevelDisplay').textContent = 
+            compressor.getCompressionLevelText(result.compressionLevel || result.autoLevel);
+        document.getElementById('complexityScore').textContent = 
+            (result.complexity ? (result.complexity.score * 100).toFixed(1) + '%' : '-');
+
+        const originalSize = result.originalSize || compressor.dataURLtoSize(result.originalDataUrl);
+        const compressedSize = result.compressedSize || compressor.dataURLtoSize(result.compressedDataUrl);
+        
+        document.getElementById('originalSize').textContent = compressor.formatSize(originalSize) + ' (PNG)';
+        
+        const formatText = result.isJpeg ? ' (JPEG)' : ' (PNG)';
+        document.getElementById('compressedSize').textContent = compressor.formatSize(compressedSize) + formatText;
+
+        document.getElementById('originalPreview').src = result.originalDataUrl;
+        document.getElementById('compressedPreview').src = result.compressedDataUrl;
+
+        document.getElementById('compressionRatio').textContent = 
+            result.compressionRatio.toFixed(1) + '%';
+        document.getElementById('psnrValue').textContent = result.qualityMetrics.psnr;
+        document.getElementById('ssimValue').textContent = result.qualityMetrics.ssim;
+        document.getElementById('qualityScore').textContent = result.qualityMetrics.qualityScore;
+
+        document.getElementById('qualityLevel').textContent = 
+            compressor.getQualityLevelText(result.qualityMetrics.qualityLevel);
+        document.getElementById('mseValue').textContent = result.qualityMetrics.mse;
+        document.getElementById('maxDiffValue').textContent = result.qualityMetrics.maxDiff;
+        document.getElementById('diffPercentValue').textContent = result.qualityMetrics.diffPercentage + '%';
+
+        const ratioEl = document.getElementById('compressionRatio');
+        if (result.compressionRatio >= 60) {
+            ratioEl.style.color = '#4caf50';
+        } else if (result.compressionRatio >= 40) {
+            ratioEl.style.color = '#ff9800';
+        } else {
+            ratioEl.style.color = '#f44336';
+        }
+    }
+
+    closeCompressionModal() {
+        const modal = document.getElementById('compressionModal');
+        if (modal) {
+            modal.style.display = 'none';
+            document.body.style.overflow = '';
+        }
+    }
+
     updateParamDisplay(param, value) {
         const valueDisplay = document.getElementById(param + 'Value');
         if (!valueDisplay) return;
@@ -270,6 +471,7 @@ class EventHandlers {
         this.bindPageNavigation();
         this.bindFontUpload();
         this.bindKeyboardShortcuts();
+        this.bindCompressionControls();
     }
 }
 

@@ -4,6 +4,11 @@ class ExportManager {
         this.isExporting = false;
         this.currentTask = null;
         this.progressCallback = null;
+        this.compressor = new PNGCompressor();
+        this.enableCompression = true;
+        this.compressionMode = 'auto';
+        this.compressionLevel = 'medium';
+        this.lastCompressionResult = null;
     }
 
     initWorker() {
@@ -30,7 +35,7 @@ class ExportManager {
         }
     }
 
-    handleWorkerMessage(e) {
+    async handleWorkerMessage(e) {
         const { type, data } = e.data;
         
         switch (type) {
@@ -40,7 +45,7 @@ class ExportManager {
                 }
                 break;
             case 'result':
-                this.handleResult(data);
+                await this.handleResult(data);
                 break;
             case 'error':
                 this.handleError(data.error);
@@ -48,22 +53,57 @@ class ExportManager {
         }
     }
 
-    handleResult(data) {
-        this.isExporting = false;
-        
-        if (this.currentTask && this.currentTask.resolve) {
-            if (data.imageData instanceof ArrayBuffer) {
-                data.imageData = this.arrayBufferToDataUrl(data.imageData);
+    async handleResult(data) {
+        try {
+            if (this.currentTask && this.currentTask.resolve) {
+                if (data.imageData instanceof ArrayBuffer) {
+                    data.imageData = this.arrayBufferToDataUrl(data.imageData);
+                }
+                
+                if (data.pages) {
+                    const pages = [];
+                    for (const page of data.pages) {
+                        const pageImageData = page.imageData instanceof ArrayBuffer 
+                            ? this.arrayBufferToDataUrl(page.imageData) 
+                            : page.imageData;
+                        
+                        if (this.enableCompression) {
+                            if (this.progressCallback) {
+                                this.progressCallback(80, `正在压缩第 ${page.pageIndex + 1}/${data.pages.length} 页...`);
+                            }
+                            const compressed = await this.compressDataUrl(pageImageData);
+                            pages.push({
+                                ...page,
+                                imageData: compressed.compressedDataUrl,
+                                originalImageData: compressed.originalDataUrl,
+                                compressionInfo: compressed
+                            });
+                        } else {
+                            pages.push({
+                                ...page,
+                                imageData: pageImageData
+                            });
+                        }
+                    }
+                    data.pages = pages;
+                } else if (data.imageData && this.enableCompression) {
+                    if (this.progressCallback) {
+                        this.progressCallback(80, '正在智能压缩...');
+                    }
+                    const compressed = await this.compressDataUrl(data.imageData);
+                    data.imageData = compressed.compressedDataUrl;
+                    data.originalImageData = compressed.originalDataUrl;
+                    data.compressionInfo = compressed;
+                }
+                
+                this.isExporting = false;
+                this.currentTask.resolve(data);
             }
-            
-            if (data.pages) {
-                data.pages = data.pages.map(page => ({
-                    ...page,
-                    imageData: this.arrayBufferToDataUrl(page.imageData)
-                }));
+        } catch (error) {
+            this.isExporting = false;
+            if (this.currentTask && this.currentTask.reject) {
+                this.currentTask.reject(error);
             }
-            
-            this.currentTask.resolve(data);
         }
         
         this.cleanup();
@@ -92,6 +132,94 @@ class ExportManager {
         }
         const base64 = btoa(binary);
         return `data:image/png;base64,${base64}`;
+    }
+
+    setCompressionOptions(options) {
+        if (options.enableCompression !== undefined) {
+            this.enableCompression = options.enableCompression;
+        }
+        if (options.compressionMode !== undefined) {
+            this.compressionMode = options.compressionMode;
+        }
+        if (options.compressionLevel !== undefined) {
+            this.compressionLevel = options.compressionLevel;
+        }
+    }
+
+    async compressDataUrl(dataUrl, progressCallback = null) {
+        if (!this.enableCompression) {
+            return {
+                compressedDataUrl: dataUrl,
+                originalDataUrl: dataUrl,
+                compressed: false
+            };
+        }
+
+        if (progressCallback) {
+            progressCallback(50, '正在智能压缩...');
+        }
+
+        const img = new Image();
+        await new Promise((resolve, reject) => {
+            img.onload = resolve;
+            img.onerror = reject;
+            img.src = dataUrl;
+        });
+
+        const canvas = document.createElement('canvas');
+        canvas.width = img.width;
+        canvas.height = img.height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+
+        const options = {
+            autoCompress: this.compressionMode === 'auto',
+            compressionLevel: this.compressionLevel
+        };
+
+        const result = await this.compressor.compress(canvas, options);
+        this.lastCompressionResult = result;
+
+        if (progressCallback) {
+            progressCallback(100, `压缩完成，体积减少 ${result.compressionRatio.toFixed(1)}%`);
+        }
+
+        return {
+            ...result,
+            compressed: true
+        };
+    }
+
+    async compressCanvas(canvas, progressCallback = null) {
+        if (!this.enableCompression) {
+            const dataUrl = canvas.toDataURL('image/png');
+            return {
+                compressedDataUrl: dataUrl,
+                originalDataUrl: dataUrl,
+                compressed: false
+            };
+        }
+
+        if (progressCallback) {
+            progressCallback(50, '正在智能压缩...');
+        }
+
+        const options = {
+            autoCompress: this.compressionMode === 'auto',
+            compressionLevel: this.compressionLevel
+        };
+
+        const result = await this.compressor.compress(canvas, options);
+        this.lastCompressionResult = result;
+
+        if (progressCallback) {
+            progressCallback(100, `压缩完成，体积减少 ${result.compressionRatio.toFixed(1)}%`);
+        }
+
+        return {
+            ...result,
+            compressed: true
+        };
     }
 
     async exportPage(options, progressCallback = null) {
@@ -176,7 +304,26 @@ class ExportManager {
                 this.progressCallback(50, '正在渲染...');
             }
             
-            const dataUrl = renderer.exportPageAsPNG(options.pageIndex || 0);
+            renderer.renderPage(options.pageIndex || 0);
+            const originalDataUrl = renderer.canvas.toDataURL('image/png');
+            
+            let finalDataUrl = originalDataUrl;
+            let compressionInfo = null;
+            
+            if (this.enableCompression) {
+                if (this.progressCallback) {
+                    this.progressCallback(75, '正在智能压缩...');
+                }
+                
+                const result = await this.compressCanvas(renderer.canvas, (progress, message) => {
+                    if (this.progressCallback) {
+                        this.progressCallback(75 + progress * 0.25, message);
+                    }
+                });
+                
+                finalDataUrl = result.compressedDataUrl;
+                compressionInfo = result;
+            }
             
             if (this.progressCallback) {
                 this.progressCallback(100, '完成');
@@ -186,7 +333,9 @@ class ExportManager {
             resolve({
                 type: 'page',
                 pageCount: renderer.getPageCount(),
-                imageData: dataUrl
+                imageData: finalDataUrl,
+                originalImageData: originalDataUrl,
+                compressionInfo
             });
             this.cleanup();
         } catch (error) {
@@ -205,13 +354,32 @@ class ExportManager {
             
             for (let i = 0; i < pageCount; i++) {
                 if (this.progressCallback) {
-                    this.progressCallback(Math.round(((i + 1) / pageCount) * 100), `正在渲染第 ${i + 1}/${pageCount} 页...`);
+                    const renderProgress = Math.round(((i + 0.5) / pageCount) * 70);
+                    this.progressCallback(renderProgress, `正在渲染第 ${i + 1}/${pageCount} 页...`);
                 }
                 
-                const dataUrl = renderer.exportPageAsPNG(i);
+                renderer.renderPage(i);
+                const originalDataUrl = renderer.canvas.toDataURL('image/png');
+                
+                let finalDataUrl = originalDataUrl;
+                let compressionInfo = null;
+                
+                if (this.enableCompression) {
+                    if (this.progressCallback) {
+                        const compressProgress = 70 + Math.round(((i + 0.5) / pageCount) * 30);
+                        this.progressCallback(compressProgress, `正在压缩第 ${i + 1}/${pageCount} 页...`);
+                    }
+                    
+                    const result = await this.compressCanvas(renderer.canvas);
+                    finalDataUrl = result.compressedDataUrl;
+                    compressionInfo = result;
+                }
+                
                 pages.push({
                     pageIndex: i,
-                    imageData: dataUrl
+                    imageData: finalDataUrl,
+                    originalImageData: originalDataUrl,
+                    compressionInfo
                 });
                 
                 await new Promise(r => setTimeout(r, 10));
@@ -240,10 +408,43 @@ class ExportManager {
             renderer.seed = Math.random();
             
             if (this.progressCallback) {
-                this.progressCallback(50, '正在生成长图...');
+                this.progressCallback(40, '正在生成长图...');
             }
             
-            const dataUrl = renderer.exportLongImage();
+            const canvases = renderer.generateAllPages();
+            const width = renderer.options.pageWidth;
+            const totalHeight = canvases.reduce((sum, canvas) => sum + canvas.height, 0);
+            
+            const longCanvas = document.createElement('canvas');
+            longCanvas.width = width;
+            longCanvas.height = totalHeight;
+            const ctx = longCanvas.getContext('2d');
+            
+            let y = 0;
+            for (const canvas of canvases) {
+                ctx.drawImage(canvas, 0, y);
+                y += canvas.height;
+            }
+            
+            const originalDataUrl = longCanvas.toDataURL('image/png');
+            
+            let finalDataUrl = originalDataUrl;
+            let compressionInfo = null;
+            
+            if (this.enableCompression) {
+                if (this.progressCallback) {
+                    this.progressCallback(60, '正在智能压缩...');
+                }
+                
+                const result = await this.compressCanvas(longCanvas, (progress, message) => {
+                    if (this.progressCallback) {
+                        this.progressCallback(60 + progress * 0.4, message);
+                    }
+                });
+                
+                finalDataUrl = result.compressedDataUrl;
+                compressionInfo = result;
+            }
             
             if (this.progressCallback) {
                 this.progressCallback(100, '完成');
@@ -253,7 +454,9 @@ class ExportManager {
             resolve({
                 type: 'longImage',
                 pageCount: renderer.getPageCount(),
-                imageData: dataUrl
+                imageData: finalDataUrl,
+                originalImageData: originalDataUrl,
+                compressionInfo
             });
             this.cleanup();
         } catch (error) {
@@ -276,8 +479,13 @@ class ExportManager {
         this.cleanup();
     }
 
-    downloadImage(dataUrl, filename) {
+    downloadImage(dataUrl, filename, isJpeg = false) {
         const link = document.createElement('a');
+        
+        if (isJpeg && !filename.toLowerCase().endsWith('.jpg') && !filename.toLowerCase().endsWith('.jpeg')) {
+            filename = filename.replace(/\.png$/i, '') + '.jpg';
+        }
+        
         link.download = filename;
         link.href = dataUrl;
         document.body.appendChild(link);
